@@ -1,72 +1,134 @@
-// src/core/fileProcessor.ts
-import { unzip, strFromU8 } from "fflate";
-import { parseAiStudioJson } from "./parser";
-import { ConversationDocument } from "./types";
+import { strFromU8, unzipSync } from "fflate";
+import { parseConversationJson, stripBomAndTrim } from "./parsers";
+import { ConversationDocument, IngestionWarning } from "./types";
+import type { WorkerIngestResponse, WorkerInputFile } from "../workers/ingest.worker";
 
 export interface BatchIngestionReport {
   loaded: ConversationDocument[];
-  skipped: { fileName: string; reason: string }[];
+  skipped: IngestionWarning[];
 }
 
-export async function processInputFiles(files: FileList | File[]): Promise<BatchIngestionReport> {
-  const report: BatchIngestionReport = { loaded: [], skipped: [] };
+const BINARY_EXT_RE = /\.(png|jpe?g|gif|webp|bmp|svg|ico|zip|tar|gz|7z|rar|bin|exe|dll|pdf|mp3|mp4|wav|ogg|webm|woff2?)$/i;
+const MAX_TEXT_BYTES = 50 * 1024 * 1024;
 
-  for (const file of Array.from(files)) {
-    const isZip = file.name.toLowerCase().endsWith(".zip");
+let requestSeq = 1;
 
-    if (isZip) {
+function fallbackProcessMainThread(payload: WorkerInputFile[]): BatchIngestionReport {
+  const loaded: ConversationDocument[] = [];
+  const skipped: IngestionWarning[] = [];
+
+  for (const file of payload) {
+    if (file.name.toLowerCase().endsWith(".zip")) {
       try {
-        const buffer = await file.arrayBuffer();
-        const unzipped = await new Promise<Record<string, Uint8Array>>((resolve, reject) => {
-          unzip(new Uint8Array(buffer), (err, data) => (err ? reject(err) : resolve(data)));
-        });
-
-        for (const [path, data] of Object.entries(unzipped)) {
-          const baseName = path.split("/").pop() || path;
-          const isKnownBinary = /\.(png|jpe?g|gif|webp|zip|tar|gz|bin|exe|pdf)$/i.test(baseName);
-
-          // Skip directories, OS metadata, and binary assets
-          if (path.endsWith("/") || path.includes("__MACOSX/") || isKnownBinary) {
+        const unzipped = unzipSync(new Uint8Array(file.buffer));
+        for (const [entryPath, data] of Object.entries(unzipped)) {
+          const baseName = entryPath.split("/").pop() || entryPath;
+          if (entryPath.endsWith("/") || entryPath.includes("__MACOSX/") || baseName === ".DS_Store") {
             continue;
           }
-
+          if (BINARY_EXT_RE.test(baseName)) continue;
+          if (data.byteLength > MAX_TEXT_BYTES) {
+            skipped.push({ fileName: entryPath, reason: "Skipped: exceeds 50 MB limit." });
+            continue;
+          }
           try {
-            const text = strFromU8(data).trim();
-            // Only process text payloads structured as JSON
-            if (!text.startsWith("{")) continue;
-
-            const doc = parseAiStudioJson(text, baseName);
-            report.loaded.push(doc);
+            const text = stripBomAndTrim(strFromU8(data));
+            if (!text.startsWith("{")) {
+              skipped.push({ fileName: entryPath, reason: "Not a JSON object (expected opening '{')." });
+              continue;
+            }
+            loaded.push(parseConversationJson(text, baseName));
           } catch (err) {
-            report.skipped.push({
-              fileName: path,
+            skipped.push({
+              fileName: entryPath,
               reason: err instanceof Error ? err.message : String(err),
             });
           }
         }
       } catch (zipErr) {
-        report.skipped.push({
+        skipped.push({
           fileName: file.name,
           reason: `Corrupted ZIP archive: ${zipErr instanceof Error ? zipErr.message : String(zipErr)}`,
         });
       }
-    } else {
-      // Ingest direct files (supports .json, .txt, or extensionless Google AI Studio exports)
-      try {
-        const text = (await file.text()).trim();
-        if (!text.startsWith("{")) {
-          throw new Error("File content is not valid JSON (expected opening '{').");
-        }
-        const doc = parseAiStudioJson(text, file.name);
-        report.loaded.push(doc);
-      } catch (err) {
-        report.skipped.push({
+      continue;
+    }
+
+    if (file.buffer.byteLength > MAX_TEXT_BYTES) {
+      skipped.push({ fileName: file.name, reason: "Skipped: exceeds 50 MB limit." });
+      continue;
+    }
+
+    try {
+      const text = stripBomAndTrim(strFromU8(new Uint8Array(file.buffer)));
+      if (!text.startsWith("{")) {
+        skipped.push({
           fileName: file.name,
-          reason: err instanceof Error ? err.message : String(err),
+          reason: "File content is not a valid JSON object (expected opening '{').",
         });
+        continue;
       }
+      loaded.push(parseConversationJson(text, file.name));
+    } catch (err) {
+      skipped.push({
+        fileName: file.name,
+        reason: err instanceof Error ? err.message : String(err),
+      });
     }
   }
 
-  return report;
+  return { loaded, skipped };
+}
+
+/**
+ * Reads and parses dropped/selected files and ZIP archives off the main thread
+ * using a dedicated Web Worker (with transparent main-thread fallback).
+ */
+export async function processInputFiles(files: FileList | File[]): Promise<BatchIngestionReport> {
+  const fileArray = Array.from(files);
+  if (fileArray.length === 0) return { loaded: [], skipped: [] };
+
+  const payload: WorkerInputFile[] = await Promise.all(
+    fileArray.map(async (file) => ({
+      name: file.name,
+      buffer: await file.arrayBuffer(),
+    }))
+  );
+
+  if (typeof Worker === "undefined") {
+    return fallbackProcessMainThread(payload);
+  }
+
+  return new Promise<BatchIngestionReport>((resolve) => {
+    const requestId = requestSeq++;
+    let worker: Worker | null = null;
+
+    try {
+      worker = new Worker(new URL("../workers/ingest.worker.ts", import.meta.url), {
+        type: "module",
+      });
+    } catch {
+      resolve(fallbackProcessMainThread(payload));
+      return;
+    }
+
+    const cleanup = () => {
+      worker?.terminate();
+      worker = null;
+    };
+
+    worker.onmessage = (event: MessageEvent<WorkerIngestResponse>) => {
+      if (event.data.requestId !== requestId) return;
+      cleanup();
+      resolve({ loaded: event.data.loaded, skipped: event.data.skipped });
+    };
+
+    worker.onerror = () => {
+      cleanup();
+      resolve(fallbackProcessMainThread(payload));
+    };
+
+    const transferables = payload.map((item) => item.buffer);
+    worker.postMessage({ requestId, files: payload }, transferables);
+  });
 }

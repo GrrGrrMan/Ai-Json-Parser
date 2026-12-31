@@ -1,19 +1,29 @@
-import React, { useRef } from "react";
-import { Upload, FileCode, ClipboardList } from "lucide-react";
-import { useWorkspaceStore } from "../store/useWorkspaceStore";
+import React, { useRef, useState } from "react";
+import { ClipboardList, FileCode, HardDrive, Loader2, Upload } from "lucide-react";
+import { useDocumentStore } from "../store/useDocumentStore";
+import { useSettingsStore } from "../store/useSettingsStore";
+import { useDriveStore } from "../store/useDriveStore";
 import { processInputFiles } from "../core/fileProcessor";
 
 export const Dropzone: React.FC = () => {
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const { addDocuments, setPasteModalOpen, addIngestionWarnings } = useWorkspaceStore();
+  const { addDocuments, addIngestionWarnings } = useDocumentStore();
+  const { setPasteModalOpen } = useSettingsStore();
+  const { setDriveModalOpen } = useDriveStore();
+  const [isProcessing, setIsProcessing] = useState(false);
 
   const handleFiles = async (files: FileList | File[]) => {
-    const { loaded, skipped } = await processInputFiles(files);
-    if (loaded.length > 0) {
-      addDocuments(loaded);
-    }
-    if (skipped.length > 0) {
-      addIngestionWarnings(skipped);
+    setIsProcessing(true);
+    try {
+      const { loaded, skipped } = await processInputFiles(files);
+      if (loaded.length > 0) {
+        addDocuments(loaded);
+      }
+      if (skipped.length > 0) {
+        addIngestionWarnings(skipped);
+      }
+    } finally {
+      setIsProcessing(false);
     }
   };
 
@@ -23,11 +33,11 @@ export const Dropzone: React.FC = () => {
       onDrop={(e) => {
         e.preventDefault();
         if (e.dataTransfer.files?.length) {
-          handleFiles(e.dataTransfer.files);
+          void handleFiles(e.dataTransfer.files);
         }
       }}
-      className="relative bg-app-panel border border-dashed border-app-border-medium hover:border-indigo-500 rounded-xl p-6 text-center transition-colors group cursor-pointer"
-      onClick={() => fileInputRef.current?.click()}
+      className="relative bg-app-panel border border-dashed border-app-border-medium hover:border-indigo-500 rounded-xl p-5 sm:p-6 text-center transition-colors group cursor-pointer"
+      onClick={() => !isProcessing && fileInputRef.current?.click()}
     >
       <input
         ref={fileInputRef}
@@ -36,30 +46,42 @@ export const Dropzone: React.FC = () => {
         className="hidden"
         onChange={(e) => {
           if (e.target.files?.length) {
-            handleFiles(e.target.files);
+            void handleFiles(e.target.files);
             e.target.value = "";
           }
         }}
       />
-      <div className="w-12 h-12 rounded-full bg-zinc-800/80 border border-zinc-700/60 text-zinc-400 group-hover:text-indigo-400 group-hover:border-indigo-500/50 flex items-center justify-center mx-auto mb-3 transition-transform group-hover:-translate-y-0.5">
-        <Upload size={22} />
+      <div className="w-11 h-11 rounded-full bg-zinc-800/80 border border-zinc-700/60 text-zinc-400 group-hover:text-indigo-400 group-hover:border-indigo-500/50 flex items-center justify-center mx-auto mb-3 transition-transform group-hover:-translate-y-0.5">
+        {isProcessing ? <Loader2 size={20} className="animate-spin text-indigo-400" /> : <Upload size={20} />}
       </div>
-      <h2 className="text-sm font-semibold text-zinc-200">Drop AI Studio exports or ZIP archives here</h2>
+      <h2 className="text-sm font-semibold text-zinc-200">
+        {isProcessing ? "Parsing files in background worker..." : "Drop AI Studio exports or ZIP archives here"}
+      </h2>
       <p className="text-xs text-zinc-400 mt-1 mb-4">
-        Supports <span className="font-mono text-zinc-300">.json</span>, extensionless AI Studio exports, or bulk <span className="font-mono text-zinc-300">.zip</span> archives
+        Supports <span className="font-mono text-zinc-300">.json</span>, extensionless AI Studio exports, Gemini <span className="font-mono text-zinc-300">contents[]</span> payloads, or bulk <span className="font-mono text-zinc-300">.zip</span> archives
       </p>
 
-      <div className="flex items-center justify-center gap-2" onClick={(e) => e.stopPropagation()}>
+      <div className="flex items-center justify-center gap-2 flex-wrap" onClick={(e) => e.stopPropagation()}>
         <button
+          disabled={isProcessing}
           onClick={() => fileInputRef.current?.click()}
-          className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md bg-indigo-600 hover:bg-indigo-500 text-white transition-colors"
+          className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white transition-colors"
         >
           <FileCode size={14} />
           <span>Browse Files</span>
         </button>
         <button
+          disabled={isProcessing}
+          onClick={() => setDriveModalOpen(true)}
+          className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md bg-sky-600/20 hover:bg-sky-600/30 disabled:opacity-50 text-sky-300 border border-sky-500/30 transition-colors"
+        >
+          <HardDrive size={14} />
+          <span>Google Drive</span>
+        </button>
+        <button
+          disabled={isProcessing}
           onClick={() => setPasteModalOpen(true)}
-          className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md bg-zinc-800 hover:bg-zinc-700 text-zinc-300 border border-zinc-700/50 transition-colors"
+          className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md bg-zinc-800 hover:bg-zinc-700 disabled:opacity-50 text-zinc-300 border border-zinc-700/50 transition-colors"
         >
           <ClipboardList size={14} />
           <span>Paste Raw JSON</span>
