@@ -278,7 +278,7 @@ export const Header: React.FC<HeaderProps> = ({ onOpenSettings }) => {
           </button>
         )}
         <a
-          href="https://github.com/GrrGrrMan/Ai_Json_Parser"
+          href="https://github.com/GrrGrrMan/Ai-Json-Parser"
           target="_blank"
           rel="noopener noreferrer"
           className="hidden md:flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border border-zinc-700/50 transition-colors"
