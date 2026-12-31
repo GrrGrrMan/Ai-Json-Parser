@@ -48,7 +48,8 @@ function makeAssetFileName(
 export const Header: React.FC<HeaderProps> = ({ onOpenSettings }) => {
   const { documents, selectedDocIds, clearAll, addIngestionWarnings, setStatusNotice } = useDocumentStore();
   const { config } = useSettingsStore();
-  const { accounts, fileIndex, getActiveAccounts, setDriveModalOpen } = useDriveStore();
+  const { fileIndex, getActiveAccounts, setDriveModalOpen } = useDriveStore();
+  const activeDriveCount = getActiveAccounts().length;
   const [exportProgress, setExportProgress] = useState<string | null>(null);
 
   const handleDownloadSelectedZip = async () => {
@@ -237,7 +238,7 @@ export const Header: React.FC<HeaderProps> = ({ onOpenSettings }) => {
         >
           <HardDrive size={14} />
           <span className="hidden sm:inline">
-            Drive{accounts.length > 0 ? ` (${accounts.length})` : ""}
+            Drive{activeDriveCount > 0 ? ` (${activeDriveCount})` : ""}
           </span>
         </button>
         {onOpenSettings && (

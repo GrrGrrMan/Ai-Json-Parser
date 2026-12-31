@@ -12,16 +12,19 @@ import { DriveModal } from "./components/DriveModal";
 import { ToastContainer } from "./components/ToastContainer";
 import { useDocumentStore } from "./store/useDocumentStore";
 import { useSettingsStore } from "./store/useSettingsStore";
+import { useDriveStore } from "./store/useDriveStore";
 
 export const App: React.FC = () => {
   const { documents, initDocuments } = useDocumentStore();
   const { activeTab, setActiveTab, initSettings } = useSettingsStore();
+  const { initDriveAccounts } = useDriveStore();
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
 
   useEffect(() => {
     void initSettings();
     void initDocuments();
-  }, [initSettings, initDocuments]);
+    void initDriveAccounts();
+  }, [initSettings, initDocuments, initDriveAccounts]);
 
   return (
     <div className="min-h-screen bg-app-bg text-zinc-100 flex flex-col font-sans selection:bg-indigo-500 selection:text-white">
