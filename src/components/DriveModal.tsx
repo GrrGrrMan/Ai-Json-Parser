@@ -147,6 +147,11 @@ export const DriveModal: React.FC = () => {
     return accountScopedFiles.filter((f) => f.category === categoryFilter);
   }, [accountScopedFiles, categoryFilter]);
 
+  const disconnectedAccounts = useMemo(
+    () => accounts.filter((a) => isAccountExpired(a)),
+    [accounts]
+  );
+
   // Keep accountFilter valid if an account is removed
   useEffect(() => {
     if (accountFilter !== "all" && !accounts.some((a) => a.id === accountFilter)) {
@@ -304,6 +309,12 @@ export const DriveModal: React.FC = () => {
     if (reconnected) {
       void fetchAndMergeAccount(reconnected);
     }
+  };
+
+  const handleReconnectNext = async () => {
+    const next = disconnectedAccounts[0];
+    if (!next) return;
+    await handleReconnectAccount(next.email);
   };
 
   const handleRemoveAccount = (accountId: string) => {
@@ -560,6 +571,21 @@ export const DriveModal: React.FC = () => {
                       <Link2 size={12} />
                     )}
                     <span>Resolve {unresolvedAttachmentIds.length} Attachment(s)</span>
+                  </button>
+                )}
+                {disconnectedAccounts.length > 0 && googleClientId && (
+                  <button
+                    disabled={isConnecting}
+                    onClick={() => void handleReconnectNext()}
+                    className="flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded-md bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 disabled:opacity-50 transition-colors"
+                    title={`Reconnect ${disconnectedAccounts[0].email} (one click per account to satisfy browser popup rules)`}
+                  >
+                    {isConnecting ? (
+                      <Loader2 size={12} className="animate-spin" />
+                    ) : (
+                      <RefreshCw size={12} />
+                    )}
+                    <span>Reconnect Next ({disconnectedAccounts.length})</span>
                   </button>
                 )}
                 <button
